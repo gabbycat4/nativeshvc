@@ -16,7 +16,7 @@
 #define BREAK_NS 250000000ull           /* longer than this is a stop (another window, a load), not a step */
 #define KINDS 17
 
-typedef struct { uint64_t ns; uint32_t update; float between; uint8_t ahead, paced; } Picture;
+typedef struct { uint64_t ns; uint32_t update; float between; uint8_t ahead, each, paced; } Picture;
 
 static Picture *kept;
 static uint32_t count, lost, hz;
@@ -34,7 +34,7 @@ void pace_log_start(uint32_t update_hz)
     hz = update_hz;
 }
 
-void pace_log_picture(uint64_t ns, uint64_t update, uint32_t ahead, float between, int paced)
+void pace_log_picture(uint64_t ns, uint64_t update, uint32_t ahead, float between, int each, int paced)
 {
     Picture *p;
     if (!kept)
@@ -48,6 +48,7 @@ void pace_log_picture(uint64_t ns, uint64_t update, uint32_t ahead, float betwee
     p->update = (uint32_t)update;
     p->between = between;
     p->ahead = (uint8_t)ahead;
+    p->each = (uint8_t)each;
     p->paced = (uint8_t)(paced != 0);
 }
 
@@ -95,7 +96,7 @@ static void line(FILE *f, const char *what, const uint64_t *of, uint64_t all)
 
 static void report(FILE *f)
 {
-    uint64_t pictures[KINDS] = { 0 }, refreshes[KINDS] = { 0 }, steps = 0, skipped = 0, back = 0, stops = 0, late = 0, aheads = 0;
+    uint64_t pictures[KINDS] = { 0 }, refreshes[KINDS] = { 0 }, steps = 0, skipped = 0, back = 0, stops = 0, late = 0, aheads = 0, by_screen = 0, changes = 0;
     uint32_t first = 0, i, from;
     double refresh, played = 0;
     while (first < count && kept[first].ns - kept[0].ns < SETTLE_NS)
@@ -105,6 +106,10 @@ static void report(FILE *f)
     if (refresh <= 0) {
         fprintf(f, "too few pictures paced by a display: nothing to judge\n");
         return;
+    }
+    for (i = first; i < count; i++) {
+        by_screen += kept[i].each != 0;
+        changes += i > first && kept[i].each != kept[i - 1].each;
     }
     for (i = from = first + 1; i < count; i++) {
         const Picture *p = &kept[i], *q = &kept[i - 1];
@@ -137,6 +142,8 @@ static void report(FILE *f)
     }
     fprintf(f, "the screen, as measured: %.3f refreshes a second (%.3f ms each)\n", 1e9 / refresh, refresh / 1e6);
     fprintf(f, "a game step should stay for %.2f refreshes\n", 1e9 / refresh / hz);
+    fprintf(f, "the screen was the clock for %.2f %% of the pictures, changes of the clock %llu\n",
+            100.0 * (double)by_screen / (double)(count - first), (unsigned long long)changes);
     fprintf(f, "played %.1f s, steps judged %llu\n", played / 1e9, (unsigned long long)steps);
     fprintf(f, "late pictures (the one before stayed too long) %llu\n", (unsigned long long)late);
     fprintf(f, "steps never shown %llu, steps back %llu, changes of the run ahead %llu, stops %llu\n", (unsigned long long)skipped,
@@ -157,10 +164,10 @@ void pace_log_end(void)
         fprintf(stderr, "nativeshvc: cannot write %s\n", path);
     } else {
         report(f);
-        fprintf(f, "\nus between step ahead place paced\n");
+        fprintf(f, "\nus between step ahead place each paced\n");
         for (i = 1; i < count; i++)
-            fprintf(f, "%llu %u %u %.3f %u\n", (unsigned long long)((kept[i].ns - kept[i - 1].ns) / 1000), kept[i].update, kept[i].ahead,
-                    (double)kept[i].between, kept[i].paced);
+            fprintf(f, "%llu %u %u %.3f %u %u\n", (unsigned long long)((kept[i].ns - kept[i - 1].ns) / 1000), kept[i].update, kept[i].ahead,
+                    (double)kept[i].between, kept[i].each, kept[i].paced);
         fclose(f);
         report(stderr);
     }

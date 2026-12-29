@@ -33,6 +33,7 @@
 #include "inspect.h"
 #include "pace.h"
 #include "pace_log.h"
+#include "pace_screen.h"
 #include "picture.h"
 #include "rr.h"
 
@@ -67,6 +68,7 @@ static uint64_t hs_updates;  /* the game's updates so far */
 static int hs_paced;         /* a display paced the last picture shown */
 static rr_frame *hs_packet;
 static uint32_t hs_packet_ahead;    /* the steps that picture was run ahead */
+static int hs_packet_each;          /* the pictures an update by the screen's clock, as it was drawn; 0 the wall clock */
 
 static atomic_int quit_asked;
 static atomic_int full_screen_asked = -1;
@@ -244,7 +246,8 @@ static void render_thread(void *arg)
         uint64_t drawn, began;
         uint32_t ahead;
         float between;
-        int paced;
+        int paced, each;
+        uint64_t handed;
         host_mutex_lock(hs_lock);
         for (;;) {
             /* the renderer is the game thread's while it reads the picture: a
@@ -275,6 +278,7 @@ static void render_thread(void *arg)
         p = hs_packet;
         drawn = p->update;
         ahead = hs_packet_ahead;
+        each = hs_packet_each;
         between = p->between;
         /* the next picture asked for now (6.23): the game updates and draws it while this one is drawn and on the GPU */
         hs_want = 1;
@@ -282,7 +286,9 @@ static void render_thread(void *arg)
         host_mutex_unlock(hs_lock);
         began = host_ticks_ns();
         paced = show(p);
-        pace_log_picture(host_ticks_ns(), drawn, ahead, between, paced);
+        handed = host_ticks_ns();
+        pace_log_picture(handed, drawn, ahead, between, each, paced);
+        pace_screen_picture(handed, paced);
         host_mutex_lock(hs_lock);
         hs_busy = 0;
         hs_paced = paced;
@@ -441,7 +447,7 @@ static void run_ahead(void)
         eng_ahead_run(&in);
 }
 
-static void one_draw(float between)
+static void one_draw(float between, int each)
 {
     rr_frame *p;
     uint64_t t0, t1;
@@ -458,6 +464,7 @@ static void one_draw(float between)
     host_mutex_lock(hs_lock);
     hs_packet = p;
     hs_packet_ahead = eng_ahead_done();
+    hs_packet_each = each;
     hs_ready = 1;
     host_cond_broadcast(render_wake);
     host_mutex_unlock(hs_lock);
@@ -492,7 +499,7 @@ static void run_headless(void)
         one_update();
         run_ahead();
         eng_sound_advance(updates, game.update_hz);
-        one_draw(0);
+        one_draw(0, 0);
     }
     /* every picture drawn (and shot) before the game shuts down */
     host_mutex_lock(hs_lock);
@@ -540,9 +547,13 @@ static void run_live(void)
     uint64_t base_ns = game_ns(), base_n = 0;
     const uint64_t hz = game.update_hz;
     int stepped = 0;            /* an update has run since the last picture */
+    int each = 0;               /* the pictures an update by the screen's clock (pace_screen.h); 0 by the wall clock */
+    int shown = 0;              /* the pictures drawn since the last update */
+    uint64_t let_go = 0;        /* the update before which time was last let go */
 #define DUE(n) (base_ns + ((n) - base_n) * NS_PER_S / hz)
 /* how far time t is past the next update's, in updates */
 #define LAG(t) ((double)(int64_t)((t) - DUE(updates)) * (double)hz / (double)NS_PER_S)
+#define UPDATES_NS(n) ((uint64_t)((n) * (double)NS_PER_S / (double)hz))
     while (!ended()) {
         uint64_t now;
         int take = 0, asked, steady;
@@ -552,7 +563,8 @@ static void run_live(void)
         asked = hs_want;
         steady = hs_paced;
         host_mutex_unlock(hs_lock);
-        steady = steady && pace_same(host_display_hz(), (double)hz);
+        each = steady && !eng_net_is_open() ? pace_screen_each() : 0;
+        steady = steady && !each && pace_same(host_display_hz(), (double)hz);
         now = game_ns();
         if (!paused) {
             if (now > DUE(updates) + MAX_BACKLOG_NS) {
@@ -560,7 +572,23 @@ static void run_live(void)
                 base_ns = now - MAX_BACKLOG_NS;
             }
             uint64_t before = updates;
-            if (steady) {
+            if (each) {
+                /* an update every `each` pictures. The wall clock only keeps it within bounds: `shown` counts under both
+                   clocks, so going over from one to the other is not seen */
+                if (asked && shown >= each && LAG(now) > PACE_AHEAD) {
+                    if (LAG(now) > PACE_SCREEN_LOST) {
+                        /* a stop: gone on from where it was. Twice within a second: the screen is another one */
+                        base_ns += UPDATES_NS(LAG(now) - (1 + PACE_REST));
+                        if (let_go && updates - let_go < hz)
+                            pace_screen_again();
+                        let_go = updates;
+                    }
+                    one_update();
+                } else {
+                    while (!asked && LAG(now) > PACE_SCREEN_HIDDEN && !ended())
+                        one_update();
+                }
+            } else if (steady) {
                 /* a picture an update (pace.h) */
                 while (!ended() && pace_due(LAG(now), asked, stepped)) {
                     one_update();
@@ -570,8 +598,10 @@ static void run_live(void)
                 while (DUE(updates) <= now && !ended())
                     one_update();
             }
-            if (updates != before)
+            if (updates != before) {
+                shown = 0;
                 run_ahead();
+            }
         }
         host_mutex_lock(hs_lock);
         if (hs_updates != updates) {
@@ -582,13 +612,13 @@ static void run_live(void)
             if (paused) {
                 host_cond_wait(game_wake, hs_lock, HOST_WAIT_FOREVER);
             } else {
-                uint64_t t = game_ns(), due = DUE(updates) + (steady ? (uint64_t)(PACE_BEHIND * (double)NS_PER_S / (double)hz) : 0);
+                uint64_t t = game_ns(), due = DUE(updates) + (each ? UPDATES_NS(PACE_SCREEN_HIDDEN) : steady ? UPDATES_NS(PACE_BEHIND) : 0);
                 if (due > t)
                     host_cond_wait(game_wake, hs_lock, due - t);
             }
         }
         /* once the run has ended the render thread's request stands: no picture is drawn after */
-        if (hs_want && (asked || !steady || paused) && !ended()) {
+        if (hs_want && (asked || !(steady || each) || paused) && !ended()) {
             hs_want = 0;
             take = 1;
         }
@@ -604,14 +634,19 @@ static void run_live(void)
                     between = b >= 1 ? 1.0f : (float)b;
                 }
             }
+            if (!paused && shown < PACE_SCREEN_MOST)
+                shown++;
             if (steady)
                 between = 1;            /* a picture an update: each at the same place between two */
-            one_draw(between);
-            if (steady && !paused && !eng_net_is_open())
+            if (each)
+                between = shown < each ? (float)shown / (float)each : 1.0f;     /* 1/4, 2/4, 3/4, 1 */
+            one_draw(between, each);
+            if ((steady || (each && shown == 1)) && !paused && !eng_net_is_open())
                 base_ns = (uint64_t)((double)base_ns + pace_slide(LAG(game_ns())) * (double)NS_PER_S / (double)hz);
             stepped = 0;
         }
     }
+#undef UPDATES_NS
 #undef LAG
 #undef DUE
 }
@@ -713,8 +748,10 @@ int nshvc_run(const nshvc_game *g, int argc, char **argv)
     eng_input_start(input_path);
     eng_files_start();
     eng_net_start(net_lag);
-    if (!headless)
+    if (!headless) {
         pace_log_start(game.update_hz);
+        pace_screen_start(game.update_hz);
+    }
     if (!headless && !host_window_open(game.window_aspect > 0.0f ? (int)(222.0f * game.window_aspect + 0.5f) : 296, 222, game.title ? game.title : game.id)) {
         host_message_box("The window could not be opened.", game.title ? game.title : game.id);
         return 1;
