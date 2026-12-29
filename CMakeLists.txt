@@ -37,6 +37,7 @@ set(CMAKE_C_EXTENSIONS ON)
 
 add_library(nshvc STATIC
   src/engine/loop.c
+  src/engine/pace_log.c
   src/engine/ahead.c
   src/engine/jobs.c
   src/engine/picture.c
