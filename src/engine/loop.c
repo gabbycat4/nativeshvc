@@ -32,6 +32,7 @@
 #include "host.h"
 #include "inspect.h"
 #include "pace.h"
+#include "pace_log.h"
 #include "picture.h"
 #include "rr.h"
 
@@ -65,6 +66,7 @@ static int hs_gone;          /* the render thread has ended: no picture sent is 
 static uint64_t hs_updates;  /* the game's updates so far */
 static int hs_paced;         /* a display paced the last picture shown */
 static rr_frame *hs_packet;
+static uint32_t hs_packet_ahead;    /* the steps that picture was run ahead */
 
 static atomic_int quit_asked;
 static atomic_int full_screen_asked = -1;
@@ -240,6 +242,8 @@ static void render_thread(void *arg)
     for (;;) {
         rr_frame *p;
         uint64_t drawn, began;
+        uint32_t ahead;
+        float between;
         int paced;
         host_mutex_lock(hs_lock);
         for (;;) {
@@ -270,12 +274,15 @@ static void render_thread(void *arg)
         hs_busy = 1;
         p = hs_packet;
         drawn = p->update;
+        ahead = hs_packet_ahead;
+        between = p->between;
         /* the next picture asked for now (6.23): the game updates and draws it while this one is drawn and on the GPU */
         hs_want = 1;
         host_cond_broadcast(game_wake);
         host_mutex_unlock(hs_lock);
         began = host_ticks_ns();
         paced = show(p);
+        pace_log_picture(host_ticks_ns(), drawn, ahead, between, paced);
         host_mutex_lock(hs_lock);
         hs_busy = 0;
         hs_paced = paced;
@@ -450,6 +457,7 @@ static void one_draw(float between)
     p->between = between;
     host_mutex_lock(hs_lock);
     hs_packet = p;
+    hs_packet_ahead = eng_ahead_done();
     hs_ready = 1;
     host_cond_broadcast(render_wake);
     host_mutex_unlock(hs_lock);
@@ -705,6 +713,8 @@ int nshvc_run(const nshvc_game *g, int argc, char **argv)
     eng_input_start(input_path);
     eng_files_start();
     eng_net_start(net_lag);
+    if (!headless)
+        pace_log_start(game.update_hz);
     if (!headless && !host_window_open(game.window_aspect > 0.0f ? (int)(222.0f * game.window_aspect + 0.5f) : 296, 222, game.title ? game.title : game.id)) {
         host_message_box("The window could not be opened.", game.title ? game.title : game.id);
         return 1;
@@ -762,6 +772,7 @@ int nshvc_run(const nshvc_game *g, int argc, char **argv)
 
     host_thread_join(game_t);
     host_thread_join(render_t);
+    pace_log_end();
     eng_jobs_stop();
     eng_net_stop();
     eng_files_stop();
