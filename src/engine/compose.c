@@ -2912,7 +2912,7 @@ static int finer(const eng_state *s)
 static int whole_dots(void)
 {
     uint32_t i;
-    if (P->at_window || P->interlace || P->obj_interlace || any_state(finer))
+    if (P->at_window || P->soften > 0.0f || P->interlace || P->obj_interlace || any_state(finer))
         return 0;
     for (i = 0; i < P->nsprites; i++) {
         const nshvc_sprite *s = &P->sprites[i];
@@ -3027,6 +3027,22 @@ void eng_compose(rr_frame *f, const eng_picture *p)
     if (any_state(need_aux)) {
         target_pass(RR_TARGET_EXTRA1, V_AUX);
         pass_end();
+    }
+    if (!p->interlace && p->soften > 0.0f) {
+        /* the same into the frame, and from there into the window, softened: the overlays stay sharp */
+        target_pass(RR_TARGET_FRAME, V_MAIN);
+        show_rects();
+        pass_end();
+        pass_begin(RR_TARGET_WINDOW, 0);
+        F->passes[F->npasses - 1].clear[3] = 1.0f;
+        d = draw(P_SOFTEN, &u);
+        d->space = RR_SPACE_TARGET;
+        d->tex[0] = RR_TEX_FRAME;
+        u->f[3][0] = p->soften;
+        u->i[0][0] = 1;
+        overlay_draws();
+        pass_end();
+        return;
     }
     if (!p->interlace) {
         /* the window itself: the main screen, the black outside the part shown, the overlays */

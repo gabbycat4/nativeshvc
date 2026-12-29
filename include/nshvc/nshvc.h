@@ -309,6 +309,9 @@ typedef struct nshvc_screen {
                                    is drawn at the picture's own and enlarged. The two mix the pixels at the edges a little
                                    differently: for a game whose pictures are now and then between whole pixels, so that
                                    what stands still does not change with them */
+    float soften;               /* 0 to 1: how much each of the window's pixels is mixed with those round it (three by three,
+                                   1 2 1 both ways) once the picture is drawn; not the overlays, nor an interlaced picture.
+                                   0 is the picture as sharp as it is drawn */
 } nshvc_screen;
 #define NSHVC_ASPECT_FILL (-1.0f)
 void nshvc_screen_set(const nshvc_screen *s);
