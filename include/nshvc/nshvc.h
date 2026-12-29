@@ -305,6 +305,10 @@ typedef struct nshvc_screen {
                                    right 0 means the whole width, bottom 0 the whole height */
     uint8_t brightness_sub;     /* (6.13) 256ths of the way from `brightness` to the level above, the console's own
                                    dimmed colours mixed: 0 is the console's picture; nothing at brightness 15 */
+    uint8_t at_window;          /* 1: drawn at the window's resolution even where everything is on whole pixels, which else
+                                   is drawn at the picture's own and enlarged. The two mix the pixels at the edges a little
+                                   differently: for a game whose pictures are now and then between whole pixels, so that
+                                   what stands still does not change with them */
 } nshvc_screen;
 #define NSHVC_ASPECT_FILL (-1.0f)
 void nshvc_screen_set(const nshvc_screen *s);

@@ -1640,6 +1640,7 @@ static void build(rr_frame *f)
     p.oy = oy;
     p.lines = screen.overscan ? 239 : 224;
     p.interlace = screen.interlace != 0;
+    p.at_window = screen.at_window != 0;
     p.limits = limits;
     p.rows = rows;
     p.parts = parts;

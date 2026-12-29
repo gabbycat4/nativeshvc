@@ -84,6 +84,7 @@ typedef struct { uint32_t list, image; } eng_to_image;     /* a list drawn into 
 /* the picture as draw left it */
 typedef struct {
     int w, h, ox, oy, lines, interlace;
+    int at_window;              /* nshvc_screen.at_window */
     int show_l, show_r, show_t, show_b;
     nshvc_limits limits;
     const eng_row *rows;        /* h of them */
