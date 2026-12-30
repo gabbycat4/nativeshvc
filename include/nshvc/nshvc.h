@@ -309,6 +309,10 @@ typedef struct nshvc_screen {
                                    is drawn at the picture's own and enlarged. The two mix the pixels at the edges a little
                                    differently: for a game whose pictures are now and then between whole pixels, so that
                                    what stands still does not change with them */
+    float soften, soften_reach; /* the finished picture, not the overlays, a little softer: how much of the mean with what is round
+                                   it each of the window's pixels takes, 0 to 1 (0 is the picture as it is drawn), and how far
+                                   off that is, in the picture's pixels, so that it is the same in a window of any size. Not
+                                   with a picture shader nor interlaced. So far the Vulkan renderer's alone */
 } nshvc_screen;
 #define NSHVC_ASPECT_FILL (-1.0f)
 void nshvc_screen_set(const nshvc_screen *s);

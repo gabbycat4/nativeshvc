@@ -1920,6 +1920,8 @@ static void build(rr_frame *f)
     p.lines = screen.overscan ? 239 : 224;
     p.interlace = screen.interlace != 0;
     p.at_window = screen.at_window != 0;
+    p.soften = screen.soften > 0.0f && screen.soften_reach > 0.0f && !screen.interlace ? screen.soften < 1.0f ? screen.soften : 1.0f : 0.0f;
+    p.soften_reach = screen.soften_reach;
     p.limits = limits;
     p.rows = rows;
     p.parts = sets ? parts_smooth : parts;

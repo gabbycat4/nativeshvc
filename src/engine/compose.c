@@ -3010,7 +3010,7 @@ static int finer(const eng_state *s)
 static int whole_dots(void)
 {
     uint32_t i;
-    if (P->at_window || P->interlace || P->obj_interlace || (P->fade_steep && !eng_shader_smooths()) || any_state(finer))
+    if (P->at_window || P->soften > 0.0f || P->interlace || P->obj_interlace || (P->fade_steep && !eng_shader_smooths()) || any_state(finer))
         return 0;
     for (i = 0; i < P->nsprites; i++) {
         const nshvc_sprite *s = &P->sprites[i];
@@ -3128,6 +3128,26 @@ static void compose_scene(rr_frame *f, const eng_picture *p)
     if (any_state(need_aux)) {
         target_pass(RR_TARGET_EXTRA1, V_AUX);
         pass_end();
+    }
+    if (p->soften > 0.0f && !eng_shader_now()) {
+        /* the same into the frame, and from there into the window, softened: the overlays stay sharp */
+        rr_uniform *u;
+        rr_cmd *d;
+        target_pass(RR_TARGET_FRAME, V_MAIN);
+        show_rects();
+        pass_end();
+        pass_begin(RR_TARGET_WINDOW, 0);
+        F->passes[F->npasses - 1].clear[3] = 1.0f;     /* opaque black */
+        d = draw(P_SOFTEN, &u);
+        d->space = RR_SPACE_TARGET;
+        d->tex[0] = RR_TEX_FRAME;
+        u->f[3][0] = p->soften;
+        u->f[3][1] = p->soften_reach;
+        u->f[3][2] = (float)p->w;
+        u->f[3][3] = (float)p->h;
+        overlay_draws();
+        pass_end();
+        return;
     }
     /* the window itself: the main screen, the black outside the part shown, the overlays */
     target_pass(RR_TARGET_WINDOW, V_MAIN);
