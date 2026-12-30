@@ -727,6 +727,30 @@ void nshvc_fixed_fade(uint32_t first, uint32_t count, const uint32_t *colours)
     }
 }
 
+/* nshvc_mode7_rows: the rows with exact numbers, and the line of the first */
+static nshvc_mode7_row *m7_rows;
+static size_t cap_m7_rows;
+static int32_t m7_first;
+static uint32_t nm7_rows, m7_parts;
+
+void nshvc_mode7_rows(int32_t first, uint32_t count, uint32_t each, const nshvc_mode7_row *r)
+{
+    enum { PARTS_MOST = 16 };
+    if (!IN_DRAW("nshvc_mode7_rows") || (!r && count))
+        return;
+    if (count > FADE_LINES || each < 1 || each > PARTS_MOST || first < -FADE_LINES || first > FADE_LINES) {
+        eng_report("nshvc_mode7_rows", "first %d, count %u, %u parts: a picture has at most %d lines of %d", (int)first, count, each, FADE_LINES, PARTS_MOST);
+        return;
+    }
+    if (count) {
+        m7_rows = (nshvc_mode7_row *)grow(m7_rows, &cap_m7_rows, (size_t)count * each, sizeof *m7_rows);
+        memcpy(m7_rows, r, (size_t)count * each * sizeof *m7_rows);
+    }
+    m7_first = first;
+    nm7_rows = count;
+    m7_parts = each;
+}
+
 /* the fixed colour in the middle of picture row r, its line counted from row oy on; 0: it does not fade there */
 static uint32_t fade_of(int r, int oy)
 {
@@ -1707,7 +1731,7 @@ static void build(rr_frame *f)
     parts = (eng_part *)grow(parts, &cap_parts_a, (size_t)h * 2 + nchanges * 2 + 1, sizeof *parts);
     /* a state for each change, one where a row's fixed colour begins to fade or stops, and a copy for each part of a row
        that finds no sprites */
-    states = (eng_state *)grow(states, &cap_states, nchanges + 1 + (size_t)h * 3 + nchanges * 2 + 1, sizeof *states);
+    states = (eng_state *)grow(states, &cap_states, nchanges + 1 + (size_t)h * 4 + nchanges * 2 + 1, sizeof *states);
     pals = (uint32_t *)grow(pals, &cap_pals, (nchanges + 1) * 256, 4);
     memcpy(pals, cur_pal, sizeof cur_pal);
     npal = 1;
@@ -1741,6 +1765,17 @@ static void build(rr_frame *f)
         uint32_t line = (uint32_t)(r - oy);
         uint32_t first = (uint32_t)nparts, cnt = 0;
         int have_part = 0;
+        {
+            const int64_t at = (int64_t)r - oy - m7_first;
+            const int exact = at >= 0 && at < (int64_t)nm7_rows;
+            if (exact || n.exact) {
+                n.exact = exact ? (int)at * (int)m7_parts + 1 : 0;
+                if (exact)
+                    n.row = m7_rows[(size_t)at * m7_parts];
+                states[nstates++] = n;
+                cur = nstates - 1;
+            }
+        }
         if (n.fade != (fade_of(r, oy) != 0)) {
             n.fade = !n.fade;
             states[nstates++] = n;
@@ -1898,6 +1933,8 @@ static void build(rr_frame *f)
         p.fade_sets = sets ? sets : 1;
         p.fade_steep = fades_steep(h, p.fade_sets);
     }
+    p.m7_rows = m7_rows;
+    p.m7_parts = nm7_rows ? (int)m7_parts : 1;
     p.palettes = bgra;
     p.npalettes = (int)npal;
     p.ext_rows = build_pages ? ext_tab : NULL;
@@ -1944,6 +1981,7 @@ void eng_picture_begin(void)
     sprite_interlace = 0;
     nchanges = 0;
     nfade_lines = 0;
+    nm7_rows = 0;
     nto_images = 0;
     plain = 0;
     nplain = 0;

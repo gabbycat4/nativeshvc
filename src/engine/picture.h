@@ -75,6 +75,8 @@ typedef struct {
     int no_sprites;             /* no sprites on this row: nshvc_limits.blank_hides_sprites and the line above
                                    blanked (picture.c build) */
     int pal;                    /* the palette's version */
+    int exact;                  /* not 0: Mode 7 by `row`, the first of its parts, at exact - 1 of eng_picture's m7_rows (nshvc_mode7_rows) */
+    nshvc_mode7_row row;
     int fade;                   /* (6.38) not 0: the fixed colour is the row's in set fade - 1 of eng_picture's fade */
 } eng_state;
 
@@ -99,6 +101,8 @@ typedef struct {
     int fade_sets;              /* so many such, one after another: the game's (nshvc_fixed_fade), then picture.c shades_smooth's */
     const uint32_t *palettes;   /* 256 0xFFRRGGBB a version */
     int npalettes;
+    const nshvc_mode7_row *m7_rows;     /* nshvc_mode7_rows: m7_parts a line; an eng_state's exact says which are a row's */
+    int m7_parts;
     const uint32_t *ext_rows;   /* entries 256 on (6.8): ext_pages rows of palette_tex a version (those of the page's 256 entries), or NULL */
     int ext_pages;
     uint32_t palette_tex;

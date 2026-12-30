@@ -405,6 +405,15 @@ typedef struct nshvc_mode7 {
                                        its 10 bits */
 } nshvc_mode7;
 void nshvc_mode7_set(const nshvc_mode7 *m);
+/* Mode 7's plane on picture lines with exact numbers, in place of the matrix, centre and scroll above, which are whole 256ths and
+   whole pixels: a ground that turns slowly or lies in perspective jumps by up to some pixels with them. The texel at (x, y), x from
+   the left edge of the original's screen and y from the top of its first line, both with fractions, is
+   (xx x + xy y + x0, yx x + yy y + y0). From line `first` on, which can lie above the original's screen; other lines are as
+   they were. Each line has `parts` of them (1 to 16), one below the other and each as high as the others: where the picture is
+   shown larger, a ground in perspective then narrows from one pixel of the window to the next, not from line to line.
+   For this picture alone; a second call takes the place of the first. */
+typedef struct nshvc_mode7_row { double xx, xy, x0, yx, yy, y0; } nshvc_mode7_row;
+void nshvc_mode7_rows(int32_t first, uint32_t count, uint32_t parts, const nshvc_mode7_row *rows);
 
 typedef struct nshvc_sprite {
     int32_t x, y;

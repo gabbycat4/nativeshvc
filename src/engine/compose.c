@@ -1364,6 +1364,11 @@ static int m7_bg1(int v, const eng_state *s) { return enabled(&s->l[0], v); }
 static int m7_bg2(int v, const eng_state *s) { return s->m7.extbg && enabled(&s->l[1], v); }
 static int m7_on(int v, const eng_state *s) { return view_on(v, s) && s->m == 7 && m7_valid(s) && (m7_bg1(v, s) || m7_bg2(v, s)); }
 
+static int same_row(const nshvc_mode7_row *a, const nshvc_mode7_row *b)
+{
+    return a->xx == b->xx && a->xy == b->xy && a->x0 == b->x0 && a->yx == b->yx && a->yy == b->yy && a->y0 == b->y0;
+}
+
 static int eq_m7(const Ctx *c, const eng_state *a, const eng_state *b)
 {
     int v = c->view, on = m7_on(v, a);
@@ -1372,6 +1377,8 @@ static int eq_m7(const Ctx *c, const eng_state *a, const eng_state *b)
         return 0;
     if (!on)
         return 1;
+    if (a->exact != b->exact && (!a->exact || !b->exact || P->m7_parts > 1 || !same_row(&a->row, &b->row)))
+        return 0;
     return p->a == q->a && p->b == q->b && p->c == q->c && p->d == q->d && p->centre_x == q->centre_x && p->centre_y == q->centre_y &&
            p->scroll_x == q->scroll_x && p->scroll_y == q->scroll_y && p->scroll_x_sub == q->scroll_x_sub &&
            p->scroll_y_sub == q->scroll_y_sub && p->outside == q->outside && (p->whole_map != 0) == (q->whole_map != 0) && p->flip_x == q->flip_x &&
@@ -1390,6 +1397,16 @@ static void m7_coeffs(const eng_state *s, int y0, double *t)
     const nshvc_mode7 *m = &s->m7;
     int a = m->a, b = m->b, c = m->c, d = m->d, cx = m->centre_x, cy = m->centre_y;
     int x0 = m->scroll_x - cx, yy0 = m->scroll_y - cy, lineno = y0 - P->oy + 1;
+    if (s->exact) {
+        const nshvc_mode7_row *e = &s->row;
+        t[0] = e->xx;
+        t[1] = e->xy;
+        t[2] = e->x0 - e->xx * P->ox - e->xy * P->oy;
+        t[3] = e->yx;
+        t[4] = e->yy;
+        t[5] = e->y0 - e->yx * P->ox - e->yy * P->oy;
+        return;
+    }
     double fx = m->flip_x ? -1 : 1, fy = m->flip_y ? -1 : 1, ux0, ey0, ox, oy;
     if (!m->whole_map) {
         /* the console's 10 bits; a plane of the whole map can be longer than they reach */
@@ -1431,8 +1448,8 @@ static void m7_affine(rr_uniform *u, const eng_state *s, int y0)
         u->f[4][k] = (float)t[k];
         u->f[5][k] = (float)t[3 + k];
     }
-    u->i[4][0] = s->m7.b;
-    u->i[4][1] = s->m7.d;
+    u->i[4][0] = s->exact ? 0 : s->m7.b;            /* exact numbers are not rounded */
+    u->i[4][1] = s->exact ? 0 : s->m7.d;
     /* the console's line of picture row r, as m7_coeffs counts it */
     u->i[4][2] = s->m7.flip_y ? 254 + P->oy : 1 - P->oy;
     u->i[4][3] = s->m7.flip_y ? -1 : 1;
@@ -1501,6 +1518,40 @@ static void m7_fields(rr_uniform *u, rr_cmd *d, const eng_state *s, int kind)
 
 static int m7_filtered(const eng_state *s, int kind, rr_cmd *d, rr_uniform *u);
 
+/* A row whose plane has exact numbers for each of its parts (nshvc_mode7_rows), a rectangle each. The step from a point to the one
+   below is the part's own, and by how much the plane widens on the way. */
+static void emit_m7_parts(int v, const eng_state *s, int x0, int y0, int x1, int y1, int n, int kind)
+{
+    const int parts = P->m7_parts;
+    int i;
+    for (i = 0; i < parts; i++) {
+        const nshvc_mode7_row *r = &P->m7_rows[s->exact - 1 + i], *by = i + 1 < parts ? r + 1 : r, *of = by - 1;
+        /* the upper edges of the two parts, as nshvc_mode7_rows counts */
+        const double lower = y0 - P->oy + (double)(by - &P->m7_rows[s->exact - 1]) / parts, upper = lower - 1.0 / parts;
+        eng_state part = *s;
+        rr_uniform *u;
+        rr_cmd *d = draw(P_MODE7, &u);
+        part.row = *r;
+        m7_affine(u, &part, y0);
+        m7_fields(u, d, &part, kind);
+        u->i[7][2] = y0;
+        u->i[6][3] = y1;
+        u->f[6][0] = (float)((by->xy * lower + by->x0 - of->xy * upper - of->x0 - (by->xx - of->xx) * P->ox) * parts);
+        u->f[6][1] = (float)((by->yy * lower + by->y0 - of->yy * upper - of->y0 - (by->yx - of->yx) * P->ox) * parts);
+        u->f[6][2] = (float)((by->xx - of->xx) * parts);
+        u->f[6][3] = (float)((by->yx - of->yx) * parts);
+        u->f[7][0] = u->f[7][1] = 1e30f;
+        u->f[7][2] = u->f[7][3] = 0.0f;
+        u->i[7][0] = m7_filtered(&part, kind, d, u);
+        rect_of(u, (float)x0, (float)(y0 + (double)i / parts), (float)x1, (float)(y0 + (double)(i + 1) / parts));
+        u->f[3][0] = flag_of(v, &part, n);
+        u->f[3][1] = depth_of(n ? 1 : 3);
+        u->f[3][2] = depth_of(n ? 5 : 3);
+        colour_set(u, d, v, &part);
+        stencil_of(d, v, &part, n);
+    }
+}
+
 static void emit_m7(const Ctx *c, const eng_state *s, int x0, int y0, int x1, int y1)
 {
     int v = c->view, n, mosaic = s->l[0].mosaic > 1 ? s->l[0].mosaic : 1;
@@ -1537,7 +1588,12 @@ static void emit_m7(const Ctx *c, const eng_state *s, int x0, int y0, int x1, in
         /* BG1 once; BG2's texels of each priority, each at its depth */
         for (k = n ? 2 : 1; k <= (n ? 3 : 1); k++) {
             rr_uniform *u;
-            rr_cmd *d = draw(P_MODE7, &u);
+            rr_cmd *d;
+            if (s->exact && P->m7_parts > 1) {
+                emit_m7_parts(v, s, a, b, e, f, n, k);
+                continue;
+            }
+            d = draw(P_MODE7, &u);
             m7_affine(u, s, y0);
             m7_steps(u, s, x0, y0, y1);
             m7_fields(u, d, s, k);
