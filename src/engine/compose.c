@@ -2954,7 +2954,7 @@ static int finer(const eng_state *s)
 static int whole_dots(void)
 {
     uint32_t i;
-    if (P->interlace || P->obj_interlace || (P->fade_steep && !eng_shader_smooths()) || any_state(finer))
+    if (P->at_window || P->interlace || P->obj_interlace || (P->fade_steep && !eng_shader_smooths()) || any_state(finer))
         return 0;
     for (i = 0; i < P->nsprites; i++) {
         const nshvc_sprite *s = &P->sprites[i];
