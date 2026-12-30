@@ -10,6 +10,8 @@
 #define EVERY 60                        /* looked at each so many pictures */
 #define BREAK_NS 100000000ull           /* longer than this is a stop: it says nothing of the screen */
 
+#define TOGETHER 4                      /* and the mean of so many of them one after the other */
+
 static uint64_t apart[KEPT];            /* the render thread's, as all here but the two atomics */
 static uint32_t count, at, since;
 static uint64_t last;
@@ -42,26 +44,54 @@ static int by_size(const void *a, const void *b)
     return x < y ? -1 : x > y;
 }
 
-/* the middle one of the times, then the mean of those near it: a late picture now and then does not count */
-static void look(void)
+/* the middle one of the times, then the mean of those near it: a late picture now and then does not count. Gives back how
+   many of them are near */
+static uint32_t rate_of(uint64_t *times, double *rate)
 {
-    uint64_t sorted[KEPT], middle;
-    double sum = 0, rate;
+    uint64_t middle;
+    double sum = 0;
     uint32_t i, near = 0;
-    int now = atomic_load(&each), n;
-    memcpy(sorted, apart, sizeof sorted);
-    qsort(sorted, KEPT, sizeof *sorted, by_size);
-    middle = sorted[KEPT / 2];
+    qsort(times, KEPT, sizeof *times, by_size);
+    middle = times[KEPT / 2];
     for (i = 0; i < KEPT; i++)
-        if (sorted[i] > middle - middle / 4 && sorted[i] < middle + middle / 4) {
-            sum += (double)sorted[i];
+        if (times[i] > middle - middle / 4 && times[i] < middle + middle / 4) {
+            sum += (double)times[i];
             near++;
         }
-    rate = 1e9 * near / sum;
-    n = (int)(rate / hz + 0.5);
-    /* taken up only when nearly all are alike, and given up only when many are not */
+    *rate = near ? 1e9 * near / sum : 0;
+    return near;
+}
+
+/* how many pictures an update that is, 0 if none. Taken up only when nearly all are alike, and given up only when many are not */
+static int each_by(uint64_t *times, int now)
+{
+    double rate;
+    uint32_t near = rate_of(times, &rate);
+    int n = (int)(rate / hz + 0.5);
     if (n < 1 || n > PACE_SCREEN_MOST || !pace_same(rate / n, hz) || near * 100 < KEPT * (now == n ? 75u : 95u))
-        n = 0;
+        return 0;
+    return n;
+}
+
+/* Where the first picture of an update takes longer to make than the others, it is handed over a little late each time and the
+   next one as much too soon, while the screen shows all of them evenly. So if the single times are too uneven, several
+   together are asked, in which that is gone. */
+static void look(void)
+{
+    uint64_t times[KEPT];
+    uint32_t i, k;
+    int now = atomic_load(&each), n;
+    memcpy(times, apart, sizeof times);
+    n = each_by(times, now);
+    if (n == 0) {
+        for (i = 0; i < KEPT; i++) {
+            times[i] = 0;
+            for (k = 0; k < TOGETHER; k++)
+                times[i] += apart[(i + k) % KEPT];
+            times[i] /= TOGETHER;
+        }
+        n = each_by(times, now);
+    }
     if (n != now)
         atomic_store(&each, n);
 }
